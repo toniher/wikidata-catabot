@@ -1,8 +1,6 @@
 <?php
 require_once( __DIR__ . '/../../../vendor/autoload.php' );
 
-use League\Csv\Reader;
-
 if ( count( $argv ) > 1 ) {
 	$csvfile = $argv[1];
 }
@@ -11,13 +9,7 @@ if ( count( $argv ) > 2 ) {
 	$dbfile = $argv[2];
 }
 
-$reader = Reader::createFromPath( $csvfile );
-
-$reader->setOffset(0);
-$reader->setDelimiter( "\t" );
-$reader->setEnclosure( "\"" );
-
-$results = $reader->fetch();
+$results = readCsv( $csvfile );
 
 $count = 0;
 $database = new SQLite3($dbfile);

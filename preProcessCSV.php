@@ -1,15 +1,7 @@
 <?php
 
 require_once( __DIR__ . '/vendor/autoload.php' );
-require_once( __DIR__ . '/lib/resolve.php' );
 
-
-use \Mediawiki\Api as MwApi;
-use \Wikibase\Api as WbApi;
-use \Mediawiki\DataModel as MwDM;
-use \Wikibase\DataModel as WbDM;
-
-use League\Csv\Reader;
 use League\Csv\Writer;
 
 // Detect commandline args
@@ -37,7 +29,7 @@ if ( ! file_exists( $conffile ) || ! file_exists( $csvfile ) ) {
 	die( "Files needed" );
 }
 
-$confjson = json_decode( file_get_contents( $conffile ), 1 );
+$confjson = loadConfig( $conffile );
 
 $wikiconfig = null;
 $wikidataconfig = null;
@@ -78,27 +70,6 @@ if ( array_key_exists( "offset", $confjson ) ) {
 	$offset = $confjson["offset"];
 }
 
-$api = new MwApi\MediawikiApi( $wikidataconfig['url'] );
-
-$api->login( new MwApi\ApiUser( $wikidataconfig['user'], $wikidataconfig['password'] ) );
-
-
-$dataValueClasses = array(
-    'unknown' => 'DataValues\UnknownValue',
-    'string' => 'DataValues\StringValue',
-    'boolean' => 'DataValues\BooleanValue',
-    'number' => 'DataValues\NumberValue',
-    'time' => 'DataValues\TimeValue',
-    'globecoordinate' => 'DataValues\Geo\Values\GlobeCoordinateValue',
-    'wikibase-entityid' => 'Wikibase\DataModel\Entity\EntityIdValue',
-);
-
-$wbFactory = new WbApi\WikibaseFactory(
-    $api,
-    new DataValues\Deserializers\DataValueDeserializer( $dataValueClasses ),
-    new DataValues\Serializers\DataValueSerializer()
-);
-
 // Cache variable to store queries
 $cache = array();
 $oresults = array();
@@ -106,16 +77,8 @@ $oresults = array();
 // If positions to resolve...
 if ( count( $positions ) > 0 ) {
 
-	$reader = Reader::createFromPath( $csvfile );
-	
-	$reader->setOffset($offset);
-	$reader->setDelimiter( $delimiter );
-	$reader->setEnclosure( $enclosure );
-	
-	$results = $reader->fetch();
+	$results = readCsv( $csvfile, $delimiter, $enclosure, $offset );
 
-	$count = 0;
-	
 	foreach ( $results as $row ) {
 		
 		$orow = $row;
@@ -137,11 +100,11 @@ if ( count( $positions ) > 0 ) {
 				$schema = null;
 				$schemaout = null;
 				
-				if ( $dschema && $dschema[ $dpos ] ) {
+				if ( ! empty( $dschema[ $dpos ] ) ) {
 					$schema = $dschema[ $dpos ];
 				}
 				
-				if ( $dschemaout && $dschemaout[ $dpos ] ) {
+				if ( ! empty( $dschemaout[ $dpos ] ) ) {
 					$schemaout = $dschemaout[ $dpos ];
 				}
 
@@ -160,9 +123,8 @@ if ( count( $positions ) > 0 ) {
 
 if ( count( $argv ) > 3 ) {
 	
-	$writer = Writer::createFromPath( $argv[3], 'w+' );
+	$writer = Writer::from( $argv[3], 'w+' );
 	$writer->setDelimiter( $delimiter );
 	$writer->setEnclosure( $enclosure );
 	$writer->insertAll( $oresults ); //using an array
 }
-

@@ -2,182 +2,69 @@
 
 /** Helping functions **/
 
-function resolveValue( $rowValue, $cache, $wikiconfig, $wikidataconfig ) {
+/** Q id for a value, or the value itself if none is found. Each value is looked up once. **/
+function resolveValue( string $rowValue, array &$cache, ?array $wikiconfig, ?array $wikidataconfig ): string {
+	if ( preg_match( "/^Q\d+$/", trim( $rowValue ) ) ) {
+		return trim( $rowValue );
+	}
 
-	$alreadyQ = false;
-	
-	if ( $rowValue ) {
-	
-		if ( substr( $rowValue, 0, 1 ) === "Q" ) {
-	
-			// Then its a variable
-			
-			if ( is_numeric( substr( $rowValue, 1 ) ) ) {
-	
-				$alreadyQ = true;
-				
-			}
-		}
-	
+	if ( ! array_key_exists( $rowValue, $cache ) ) {
+		$cache[$rowValue] = retrieveWikidataId( $rowValue, $wikiconfig, $wikidataconfig ) ?: $rowValue;
 	}
-	
-	if ( ! $alreadyQ ) {
-		
-		if ( array_key_exists( $rowValue, $cache ) ) {
-			
-			$rowValue = $cache[ $rowValue ];
-			
-		} else {
-		
-			$wdid = retrieveWikidataId( $rowValue, $wikiconfig, $wikidataconfig );
-			
-			if ( $wdid ) {
-				
-				$cache[ $rowValue ] = $wdid;
-				$rowValue = $wdid;
-				
-			}
-		
-		}
-	}
-	
-	return trim( $rowValue );
-	
+
+	return trim( $cache[$rowValue] );
 }
 
-function resolveDate( $rowValue, $schema, $schemaout ) {
-	
-	if ( ! $schema ) {
-		$schema = "d-m-Y";
-	}
-	
-	if ( ! $schemaout ) {
-		$schemaout="Y-m-d";
-	}
-	
-	$date = DateTime::createFromFormat( $schema, $rowValue );
+function resolveDate( string $rowValue, ?string $schema = null, ?string $schemaout = null ): string {
+	$date = DateTime::createFromFormat( $schema ?: "d-m-Y", $rowValue );
 
-	if ( $date ) {
-		return date_format( $date, $schemaout );
-	} else {
-		return $rowValue;
-	}
+	return $date ? $date->format( $schemaout ?: "Y-m-d" ) : $rowValue;
 }
 
-
-
-function retrieveWikidataId( $title, $wikiconfig, $wikidataconfig ){
-
-	$wdid = null;
-	
+/** Q ids pass through, then Wikipedia page, then Wikidata search in wikidata.langs **/
+function retrieveWikidataId( string $title, ?array $wikiconfig, ?array $wikidataconfig ): ?string {
 	# If Q value
 	if ( preg_match( "/^Q\d+/", $title ) ) {
-		
-		$wdid = $title;
-		
-	} else {
-		
-		$title = urlencode( $title );
-	
-		if ( $wikiconfig ) {
-	
-			sleep( 2 );
-	
-			$title = str_replace( " ", "_", $title );
-			
-			// This is for getting all associated Wikidata ID
-			// $url = $wikiconfig["url"]."?action=query&prop=wbentityusage&titles=".$title."&format=json";
-			
-			// Below for main WikiData ID
-			// TODO: Adding retry -> 400 bad request
-			$url = $wikiconfig["url"]."?action=query&titles=".$title."&format=json&prop=pageprops&ppprop=wikibase_item&redirects=true";
-			
-			// Process url
-			$json = file_get_contents( $url );
-		
-			// Proceess JSON
-			$obj = json_decode( $json, true );
-		
-			if ( $obj ) {
-				
-				if ( array_key_exists( "query", $obj ) ) {
-		
-					if ( array_key_exists( "pages", $obj['query'] ) ) {
-				
-						// Assume first key
-						foreach ( $obj['query']["pages"] as $key => $struct ) {
-												
-							if ( array_key_exists( "pageprops", $struct ) ) {
-								
-								if ( array_key_exists( "wikibase_item", $struct["pageprops"] ) ) {
-								
-									$wdid = $struct["pageprops"]["wikibase_item"];
-									
-									break;
-								}
-							}
-							
-						}
-					}	
-					
-				}
-			}
-		}
-		
-		// If not matches search in Wikidata
-		if ( ! $wdid ) {
-			
-			if ( $wikidataconfig && array_key_exists( "langs", $wikidataconfig ) ) {
-				
-				$langs = $wikidataconfig["langs"];
-				
-				foreach ( $langs as $lang ) {
-					
-					sleep( 2 );
+		return $title;
+	}
 
-					// TODO: Adding retry -> 400 bad request
-					$url = $wikidataconfig["url"]."?action=wbsearchentities&search=".$title."&format=json&language=".$lang;
-					
-					// Process url
-					$json = file_get_contents( $url );
-				
-					// Proceess JSON
-					$obj = json_decode( $json, true );
-				
-					if ( $obj ) {
-						
-						if ( array_key_exists( "search", $obj ) ) {
-						
-							$searchResults = $obj["search"];
-							if ( count( $searchResults ) > 0 ) {
-								
-								foreach ( $searchResults as $searchResult ) {
-									
-									if ( array_key_exists( "match", $searchResult ) ) {
-										
-										$typeMatch = $searchResult["match"]["type"];
-										$langMatch = $searchResult["match"]["language"];
+	$title = urlencode( $title );
 
-										if ( ( $typeMatch === "label" || $typeMatch === "alias" ) && $langMatch === $lang ) {
-											$wdid = $searchResult["id"];
-											
-											break;
-										}
-									}
-									
-								}
-								
-							}
-						
-						}
-						
-					}
-					
-				}
+	if ( $wikiconfig ) {
+		sleep( 2 );
+
+		// TODO: Adding retry -> 400 bad request
+		$url = $wikiconfig["url"] . "?action=query&titles=" . $title . "&format=json&prop=pageprops&ppprop=wikibase_item&redirects=true";
+		$obj = json_decode( (string) file_get_contents( $url ), true );
+
+		foreach ( $obj["query"]["pages"] ?? [] as $struct ) {
+			if ( isset( $struct["pageprops"]["wikibase_item"] ) ) {
+				return $struct["pageprops"]["wikibase_item"];
 			}
-			
 		}
 	}
-	
+
+	// If not matches search in Wikidata
+	$wdid = null;
+
+	foreach ( $wikidataconfig["langs"] ?? [] as $lang ) {
+		sleep( 2 );
+
+		// TODO: Adding retry -> 400 bad request
+		$url = $wikidataconfig["url"] . "?action=wbsearchentities&search=" . $title . "&format=json&language=" . $lang;
+		$obj = json_decode( (string) file_get_contents( $url ), true );
+
+		foreach ( $obj["search"] ?? [] as $searchResult ) {
+			$typeMatch = $searchResult["match"]["type"] ?? null;
+			$langMatch = $searchResult["match"]["language"] ?? null;
+
+			// A later language overrides an earlier one
+			if ( ( $typeMatch === "label" || $typeMatch === "alias" ) && $langMatch === $lang ) {
+				$wdid = $searchResult["id"];
+				break;
+			}
+		}
+	}
+
 	return $wdid;
 }

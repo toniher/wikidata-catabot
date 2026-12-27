@@ -2,12 +2,14 @@
 
 require_once( __DIR__ . '/vendor/autoload.php' );
 
-use \Mediawiki\Api as MwApi;
-use \Wikibase\Api as WbApi;
-use \Mediawiki\DataModel as MwDM;
-use \Wikibase\DataModel as WbDM;
-
-use League\Csv\Reader;
+use Addwiki\Mediawiki\DataModel\EditInfo;
+use DataValues\StringValue;
+use Wikibase\DataModel\Entity\EntityIdValue;
+use Wikibase\DataModel\Entity\ItemId;
+use Wikibase\DataModel\Entity\PropertyId;
+use Wikibase\DataModel\Reference;
+use Wikibase\DataModel\Snak\PropertyValueSnak;
+use Wikibase\DataModel\Snak\SnakList;
 
 // Detect commandline args
 $conffile = 'config.json';
@@ -33,7 +35,7 @@ if ( ! file_exists( $conffile ) || ! file_exists( $csvfile ) ) {
 	die( "Files needed" );
 }
 
-$confjson = json_decode( file_get_contents( $conffile ), 1 );
+$confjson = loadConfig( $conffile );
 
 $wikiconfig = null;
 $wikidataconfig = null;
@@ -46,64 +48,19 @@ if ( array_key_exists( "wikidata", $confjson ) ) {
 	$wikidataconfig = $confjson["wikidata"];
 }
 
-if ( array_key_exists( "tasks", $confjson ) ) {
-	$tasksConf = $confjson["tasks"];
-}
-
 if ( array_key_exists( "refadd", $confjson ) ) {
 	if ( $confjson["refadd"] ) {
 		$refadd = true;
 	}
 }
 
-$tasks = array_keys( $tasksConf );
-$props = null;
+// If no task given, the first one is used
+[ , $props ] = selectTask( $confjson, $taskname, true );
 
-if ( count( $tasks ) < 1 ) {
-	// No task, exit
-	exit;
-}
+$api = createApi( $wikidataconfig );
+$wbFactory = createWbFactory( $api );
 
-if ( ! $taskname ) {
-	$taskname = array_shift( $tasks );
-	$props = $tasksConf[ $taskname ];
-} else {
-	if ( in_array( $taskname, $tasks ) ) {
-		$props = $tasksConf[ $taskname ];
-	} else {
-		// Some error here. Stop it
-		exit;
-	}
-}
-
-$api = new MwApi\MediawikiApi( $wikidataconfig['url'] );
-
-$api->login( new MwApi\ApiUser( $wikidataconfig['user'], $wikidataconfig['password'] ) );
-
-
-$dataValueClasses = array(
-    'unknown' => 'DataValues\UnknownValue',
-    'string' => 'DataValues\StringValue',
-    'boolean' => 'DataValues\BooleanValue',
-    'number' => 'DataValues\NumberValue',
-    'time' => 'DataValues\TimeValue',
-    'globecoordinate' => 'DataValues\Geo\Values\GlobeCoordinateValue',
-    'wikibase-entityid' => 'Wikibase\DataModel\Entity\EntityIdValue',
-);
-
-$wbFactory = new WbApi\WikibaseFactory(
-    $api,
-    new DataValues\Deserializers\DataValueDeserializer( $dataValueClasses ),
-    new DataValues\Serializers\DataValueSerializer()
-);
-
-
-$reader = Reader::createFromPath( $csvfile );
-
-$reader->setOffset(1);
-$reader->setDelimiter("\t");
-
-$results = $reader->fetch();
+$results = readCsv( $csvfile, "\t", "\"", 1 );
 
 foreach ( $results as $row ) {
 	
@@ -116,7 +73,7 @@ foreach ( $results as $row ) {
 	echo $row[0]."\n";
 	
 	// TODO: Handle redirect from wiki
-	$wdid = retrieveWikidataId( $row[0], $wikiconfig );
+	$wdid = retrieveWikidataId( $row[0], $wikiconfig, null );
 	if ( $wdid ) {
 		// $wdid = "Q13406268"; // Dummy, for testing purposes. Must be changed
 		// Add statement and ref
@@ -129,135 +86,7 @@ foreach ( $results as $row ) {
 	
 }
 
-$api->logout();
-
-function retrieveWikidataId( $title, $wikiconfig ){
-
-	$wdid = null;
-	
-	# If Q value
-	if ( preg_match( "/^Q\d+/", $title ) ) {
-		
-		$wdid = $title;
-		
-	} else {
-	
-		$title = str_replace( " ", "_", $title );
-		
-		// This is for getting all associated Wikidata ID
-		// $url = $wikiconfig["url"]."?action=query&prop=wbentityusage&titles=".$title."&format=json";
-		
-		// Below for main WikiData ID
-		$url = $wikiconfig["url"]."?action=query&titles=".$title."&format=json&prop=pageprops&ppprop=wikibase_item&redirects=true";
-		
-		// Process url
-		$json = file_get_contents( $url );
-	
-		// Proceess JSON
-		$obj = json_decode( $json, true );
-	
-		if ( $obj ) {
-		
-			// Below for all associated wikidata
-			//if ( array_key_exists( "query", $obj ) ) {
-			//
-			//	if ( array_key_exists( "pages", $obj['query'] ) ) {
-			//
-			//		// Assume first key
-			//		foreach ( $obj['query']["pages"] as $key => $struct ) {
-			//								
-			//			if ( array_key_exists( "wbentityusage", $struct ) ) {
-			//				
-			//				$wdid = retrieveWikidataIdfromStruct( $struct["wbentityusage"] );
-			//				
-			//			}
-			//			
-			//		}
-			//	}
-			//}
-			
-			if ( array_key_exists( "query", $obj ) ) {
-	
-				if ( array_key_exists( "pages", $obj['query'] ) ) {
-			
-					// Assume first key
-					foreach ( $obj['query']["pages"] as $key => $struct ) {
-											
-						if ( array_key_exists( "pageprops", $struct ) ) {
-							
-							if ( array_key_exists( "wikibase_item", $struct["pageprops"] ) ) {
-							
-								$wdid = $struct["pageprops"]["wikibase_item"];
-								
-								break;
-							}
-						}
-						
-					}
-				}	
-				
-			}
-		}
-	}
-	
-	return $wdid;
-}
-
-/** Unused function below **/
-function retrieveWikidataIdfromStruct( $struct ){
-	
-	$wikidataid = null;
-	
-	foreach ( $struct as $key => $hash ) {
-		
-		if ( array_key_exists( "aspects", $hash ) ) {
-					
-			if ( in_array( "O", $hash["aspects"] ) && in_array( "S", $hash["aspects"] ) ) {
-				$wikidataid = $key;
-			}
-		}	
-	}
-	
-	return $wikidataid;
-}
-
-
-/* Return timevalue */
-function transformDate( $datestr, $calendar="http://www.wikidata.org/entity/Q1985727" ) {
-	
-	// TODO: This should handle exceptions
-	
-	$input = "";
-		
-	$t1 = 0;
-	$t2 = 0;
-	$t3 = 0;
-	$t4 = 9;
-	
-	$split = explode( "-", $datestr );
-	if ( count( $split ) > 2 ) {
-		# Day -> Assume. problem if more stuff
-		
-		$t4 = 11;
-		$input = "+".$datestr."T00:00:00Z";
-		
-	} elseif ( count( $split ) == 2 )  {
-		# Month
-		
-		$t4 = 10;
-		$input = "+".$datestr."-00T00:00:00Z";
-		
-	} else {
-		# Year
-		
-		$input = "+".$datestr."-00-00T00:00:00Z";
-	}
-
-	
-	$timeValue =  new DataValues\TimeValue( $input, $t1, $t2, $t3, $t4, $calendar );
-	
-	return $timeValue;
-}
+logout( $api );
 
 /* Function for adding statements */
 function addStatement( $wbFactory, $id, $row, $props, $wikiconfig, $refadd=false ){
@@ -329,7 +158,7 @@ function addStatement( $wbFactory, $id, $row, $props, $wikiconfig, $refadd=false
 			
 			$qualifierSnaks = array(
 
-				new WbDM\Snak\PropertyValueSnak( new WbDM\Entity\PropertyId( $qualifierPropId ), transformDate( $qualifierValue ) ),
+				new PropertyValueSnak( new PropertyId( $qualifierPropId ), transformDate( $qualifierValue ) ),
 			);
 						
 		}
@@ -338,29 +167,29 @@ function addStatement( $wbFactory, $id, $row, $props, $wikiconfig, $refadd=false
 		if ( $refValue ) {
 			// Reference URL
 			$referenceSnaks = array(
-				new WbDM\Snak\PropertyValueSnak( new WbDM\Entity\PropertyId( $refPropId ), new DataValues\StringValue( $refValue ) ),
+				new PropertyValueSnak( new PropertyId( $refPropId ), new StringValue( $refValue ) ),
 			);
 			
-			$referenceArray = array( new WbDM\Reference( $referenceSnaks ) );
+			$referenceArray = array( new Reference( $referenceSnaks ) );
 			
 		}
 		
 		
-		$propIdObject = new WbDM\Entity\PropertyId( $propId );
-		$itemId = retrieveWikidataId( $entityValue, $wikiconfig );
-		$itemIdObject = new WbDM\Entity\ItemId( $itemId );
-		$entityObject = new WbDM\Entity\EntityIdValue( $itemIdObject );
+		$propIdObject = new PropertyId( $propId );
+		$itemId = retrieveWikidataId( $entityValue, $wikiconfig, null );
+		$itemIdObject = new ItemId( $itemId );
+		$entityObject = new EntityIdValue( $itemIdObject );
 		
 		$statementListProp = $statementList->getByPropertyId(  $propIdObject );
 		if( $statementListProp->isEmpty() ) {
 			$mainSnak =
-				new WbDM\Snak\PropertyValueSnak(
+				new PropertyValueSnak(
 					$propIdObject,
 					$entityObject
 				);
 				
 			$statementList->addNewStatement( $mainSnak, $qualifierSnaks, $referenceArray );
-			$saver->save( $revision, new MwDM\EditInfo( $editdesc ) );
+			$saver->save( $revision, new EditInfo( $editdesc ) );
 			echo "+ ".$id." added\n";
 			
 		} else {
@@ -385,7 +214,7 @@ function addStatement( $wbFactory, $id, $row, $props, $wikiconfig, $refadd=false
 					
 					// If no qualifiers, add to statement
 					if ( count( $qualifiers ) < 1 ) {
-						$statement->setQualifiers( new WbDM\Snak\SnakList( $qualifierSnaks ) );
+						$statement->setQualifiers( new SnakList( $qualifierSnaks ) );
 						$add = true;
 					}
 										
@@ -458,7 +287,7 @@ function addStatement( $wbFactory, $id, $row, $props, $wikiconfig, $refadd=false
 				
 				// Add for this case
 				$mainSnak =
-				new WbDM\Snak\PropertyValueSnak(
+				new PropertyValueSnak(
 					$propIdObject,
 					$entityObject
 				);
@@ -466,13 +295,13 @@ function addStatement( $wbFactory, $id, $row, $props, $wikiconfig, $refadd=false
 				// Moved to $referenceArray
 
 				$statementList->addNewStatement( $mainSnak, $qualifierSnaks, $referenceArray );	
-				$saver->save( $revision, new MwDM\EditInfo( $editdesc ) );
+				$saver->save( $revision, new EditInfo( $editdesc ) );
 				echo "+ ".$id." added\n";
 
 			} else {
 			
 				if ( $add ) {
-					$saver->save( $revision, new MwDM\EditInfo( $editdesc ) );
+					$saver->save( $revision, new EditInfo( $editdesc ) );
 					echo "= ".$id." modified\n";
 
 				}

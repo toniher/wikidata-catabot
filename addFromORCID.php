@@ -2,12 +2,6 @@
 
 require_once( __DIR__ . '/vendor/autoload.php' );
 
-use \Mediawiki\Api as MwApi;
-use \Wikibase\Api as WbApi;
-use \Mediawiki\DataModel as MwDM;
-
-use League\Csv\Reader;
-
 // Detect commandline args
 $conffile = 'config.json';
 $csvfile = 'list.csv';
@@ -26,7 +20,7 @@ if ( ! file_exists( $conffile ) || ! file_exists( $csvfile ) ) {
 	die( "Files needed" );
 }
 
-$confjson = json_decode( file_get_contents( $conffile ), 1 );
+$confjson = loadConfig( $conffile );
 
 $wikiconfig = null;
 $wikidataconfig = null;
@@ -46,22 +40,12 @@ if ( array_key_exists( "orcid", $confjson ) ) {
 }
 
 
-// Detect if files
-if ( ! file_exists( $conffile ) || ! file_exists( $csvfile ) ) {
-	die( "Files needed" );
-}
-
 $researchers = array();
 
 $inGroupNumber = 20; // To be included in configuration
 $orcidarrays = array( );
 
-$reader = Reader::createFromPath( $csvfile );
-
-$reader->setOffset(1);
-$reader->setDelimiter("\t");
-
-$results = $reader->fetch();
+$results = readCsv( $csvfile, "\t", "\"", 1 );
 
 $rstart = 0;
 $rcount = 0;
@@ -149,7 +133,7 @@ foreach ( $researchers as $key => $value ) {
 		$researchers = addORCID2array( $researchers, $obj );
 	}
 	
-	sleep( 0.5 );
+	usleep( 500000 );
 
 }
 
@@ -166,7 +150,7 @@ function addQuery2array( $researchers, $obj ) {
 
 			$results = $obj["results"]["bindings"];
 		
-			if ( count( $results > 0  ) ) {
+			if ( count( $results ) > 0 ) {
 
 				foreach ( $results as $match ) {
 					
@@ -229,5 +213,3 @@ function addORCID2array( $researchers, $obj ) {
 	
 	return $researchers;
 }
-
-

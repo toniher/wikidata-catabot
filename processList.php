@@ -1,14 +1,8 @@
 <?php
 
 require_once( __DIR__ . '/vendor/autoload.php' );
-require_once( __DIR__ . '/lib/resolve.php' );
-require_once( __DIR__ . '/lib/action.php' );
-require_once( __DIR__ . '/lib/wpprocess.php' );
 
-use \Mediawiki\Api as MwApi;
-use \Wikibase\Api as WbApi;
-use \Mediawiki\DataModel as MwDM;
-use \Wikibase\DataModel as WbDM;
+use Wikibase\DataModel\Entity\ItemId;
 
 // Detect commandline args
 $conffile = 'config.json';
@@ -30,11 +24,11 @@ if ( count( $argv ) > 3 ) {
 }
 
 // Detect if files
-if ( ! file_exists( $conffile ) && ! file_exists( $list ) ) {
+if ( ! file_exists( $conffile ) || ! file_exists( (string) $list ) ) {
 	die( "Files needed" );
 }
 
-$confjson = json_decode( file_get_contents( $conffile ), 1 );
+$confjson = loadConfig( $conffile );
 
 $wikiconfig = null;
 $wikidataconfig = null;
@@ -47,60 +41,19 @@ if ( array_key_exists( "wikidata", $confjson ) ) {
 	$wikidataconfig = $confjson["wikidata"];
 }
 
-if ( array_key_exists( "tasks", $confjson ) ) {
-	$tasksConf = $confjson["tasks"];
-}
-
 if ( array_key_exists( "resolve", $confjson ) ) {
 	$resolve = $confjson["resolve"];
 }
 
-$tasks = array_keys( $tasksConf );
-$props = null;
+[ , $props ] = selectTask( $confjson, $taskname );
 
-if ( count( $tasks ) < 1 ) {
-	// No task, exit
-	exit;
-}
-
-if ( ! $taskname ) {
-	echo "No task specified!";
-	exit;
-} else {
-	if ( in_array( $taskname, $tasks ) ) {
-		$props = $tasksConf[ $taskname ];
-	} else {
-		// Some error here. Stop it
-		exit;
-	}
-}
-
-$api = new MwApi\MediawikiApi( $wikidataconfig['url'] );
-$api->login( new MwApi\ApiUser( $wikidataconfig['user'], $wikidataconfig['password'] ) );
-
-$dataValueClasses = array(
-    'unknown' => 'DataValues\UnknownValue',
-    'string' => 'DataValues\StringValue',
-    'boolean' => 'DataValues\BooleanValue',
-    'number' => 'DataValues\NumberValue',
-    'time' => 'DataValues\TimeValue',
-    'globecoordinate' => 'DataValues\Geo\Values\GlobeCoordinateValue',
-    'wikibase-entityid' => 'Wikibase\DataModel\Entity\EntityIdValue',
-);
-
-$wbFactory = new WbApi\WikibaseFactory(
-    $api,
-    new DataValues\Deserializers\DataValueDeserializer( $dataValueClasses ),
-    new DataValues\Serializers\DataValueSerializer()
-);
+$api = createApi( $wikidataconfig );
+$wbFactory = createWbFactory( $api );
 
 $wpapi = [];
-// $wpFactory = [];
 
 foreach ( $props["langs_main"] as $lang ) {
 	$wpapi = initializeLogin( $wpapi, $lang, $wikidataconfig['user'], $wikidataconfig['password'] );
-	// $wpFactory = initializeFactory( $wpFactory, $wpapi, $lang );
-
 }
 
 $listFile = new SplFileObject($list);
@@ -112,7 +65,7 @@ $wp_main = [];
 foreach ( $props["langs_main"] as $lang ) {
 
 	$article_main[$lang] = [];
-	$wp_main[$lang] = [];
+	$wp_main[$lang] = array_fill_keys( $props["processes"], [] );
 }
 
 while (!$listFile->eof()) {
@@ -139,16 +92,13 @@ while (!$listFile->eof()) {
 			# echo "ENTRY: ".$wdid."\n"; // Only considers id -> ACTION done via configuration
 
 			$itemLookup = $wbFactory->newItemLookup();
-			$termLookup = $wbFactory->newTermLookup();
 
-			$itemId = new WbDM\Entity\ItemId( $wdid );
+			$itemId = new ItemId( $wdid );
 			$item = $itemLookup->getItemForId( $itemId );
-			$labels = $item->getLabels();
-			$descriptions = $item->getDescriptions();
+			$labels = $item->getLabels()->toTextArray();
+			$descriptions = $item->getDescriptions()->toTextArray();
 			$sitelinks = $item->getSiteLinkList();
 
-			# $enLabel = $termLookup->getLabel( $itemId, 'en' );
-			#enDesc = $termLookup->getDescription( $itemId, 'en' );
 			$row = [];
 
 			array_push( $row, $wdid );
@@ -202,7 +152,7 @@ while (!$listFile->eof()) {
 
 			$table[$wdid] = $row;
 
-			sleep( 0.5 ); // Delay 0.5 seconds
+			usleep( 500000 ); // Delay 0.5 seconds
 		}
 	}
 }
@@ -274,10 +224,10 @@ foreach ( $table as $wdid => $row ) {
 
 # Logout from wikis
 foreach ( $props["langs_main"] as $lang ) {
-	$wpapi[$lang]->logout();
+	logout( $wpapi[$lang] );
 }
 
-$api->logout();
+logout( $api );
 
 function addToWpProcess( $container, $lang, $process, $outcome ) {
 	if ( ! array_key_exists( $process, $container[$lang] ) ) {
