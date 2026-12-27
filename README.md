@@ -7,6 +7,15 @@ Bots per a utilitzar a Wikidata
 * addFromORCID.php -> Script per afegir informació a Wikidata a partir de llistats d'ORCID.
 * preProcessCSV.php -> Script per preprocessar fitxers CSV consultant certes columnes a Wikidata. És recomanable processar els CSV amb aquest script abans d'utilitzar els altres per tal d'evitar generar duplicats innecessaris a Wikidata.
 
+## Instal·lació
+
+Cal PHP 8.3 o superior (amb `curl` i `sqlite3`).
+
+```bash
+composer install
+vendor/bin/phpunit   # proves sense connexió
+```
+
 ## TODO
 
 * Refactoració. Compartir codi en funcions/classes.
